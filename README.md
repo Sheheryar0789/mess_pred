@@ -1,77 +1,38 @@
 # University Mess Food Waste Predictor
 
-An AI course project that helps a university mess reduce food waste by forecasting meal demand from pre-cooking information (daily logins, menu/dish, calendar, weather forecast, and historical lag features) so the kitchen can cook closer to actual consumption without running short.
+An AI course project that forecasts university mess meal demand from pre-cooking data and recommends optimal cooking quantities to reduce food waste without causing shortages.
 
-Instead of predicting waste directly (which depends on how much was cooked), the pipeline predicts **demand (`qty_eaten_kg`)** using only features known before cooking, and pairs those predictions with a safety-margin recommendation strategy.
+## How It Works
 
-## Project Structure
+1. **Generate synthetic mess logs** (`generate_mess_data.py`) — 12 semesters of lunch & dinner data across 14 Pakistani dishes (`1` dish/meal), modeling daily logins, meal show-ups, forecast vs. actual weather, lag features, and an imperfect baseline manager.
+2. **Train & simulate** (`model.py`) — Compares 7 regression models for `qty_eaten_kg`, evaluates shortage/waste-level classifiers, simulates quantile-based cooking recommendations on the test split, and exports `mess_model.joblib`.
+3. **Serve predictions** (`predictor.py`) — `MessPredictor` loads `mess_model.joblib` and returns demand forecasts, `5 kg`-rounded cooking recommendations, and waste/shortage risk for a planned cook amount.
 
-- `generate_mess_data.py` — Synthetic university-mess simulator (lunch + dinner across 12 semesters, 1 dish per meal, Pakistani menu, weather forecast vs. actuals, and sanity checks/plots).
-- `model.py` — Trains and compares demand regression models (`LinearRegression`, `DecisionTreeRegressor`, `RandomForestRegressor`, `MLPRegressor`, and an RF + ANN average ensemble) against a per-dish mean baseline and uncensored ground truth.
-- `mess_dataset.csv` — Model-visible dataset (`2,503` rows, `41` columns, time-split into `train`, `val`, and `test`).
-- `mess_ground_truth.csv` — Evaluation-only hidden truth (`true_demand_kg`, hidden daily factors, actual weather). **Never used for training.**
-- `sanity_plots.png` — Diagnostic plots from the generator (logins over time, show-up by weekday/weather, waste % histogram).
-- `project_state.md` — Concise tracker of current progress, schema, results, and next steps.
-- `main.py` — Placeholder application entrypoint.
-- `requirements.txt` / `pyproject.toml` / `.python-version` — Python `3.13` environment configuration (`pandas`, `numpy`, `scikit-learn`).
+See [documentation.md](documentation.md) for a full code walkthrough and [project_state.md](project_state.md) for current progress.
 
-## Setup & Usage
+## Quickstart
 
-1. **Create a virtual environment and install dependencies** (Python `>=3.13`):
+```bash
+python -m venv venv
+.\venv\Scripts\Activate.ps1          # Windows PowerShell
+pip install -r requirements.txt
 
-   ```bash
-   python -m venv venv
-   # Windows PowerShell:
-   .\venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   ```
+python generate_mess_data.py --out . --plots   # optional: regenerate data
+python model.py                                # train models & save mess_model.joblib
+python predictor.py                            # run sample inference
+```
 
-   *(Install `matplotlib` as well if you want to regenerate `sanity_plots.png`.)*
+## Key Results (`model.py`)
 
-2. **Generate (or regenerate) the dataset:**
+- **Best demand model (`RF + ANN average`):** Test MAE `14.26 kg`, RMSE `18.18 kg`, $R^2 = 0.95$ (`15.19 kg` MAE vs. uncensored `true_demand_kg`).
+- **Test-set recommendation simulation (420 meals vs. true demand):**
+  - **Manager (actual):** `14.5%` waste (`16,510.8 kg`), `10.5%` shortage
+  - **Model @ 95% safety:** `11.5%` waste (`12,770.1 kg`), `6.7%` shortage (reduces both waste and shortage)
 
-   ```bash
-   python generate_mess_data.py --out . --plots
-   ```
+## Files
 
-3. **Train and evaluate the demand models:**
-
-   ```bash
-   python model.py
-   ```
-
-## Dataset Design
-
-- **Calendar:** `12` semesters (`Fall 2022` → `Spring 2028`, `1,253` open days). Closed during mid-semester, winter, and summer breaks.
-- **Menu (1 dish per meal):**
-  - **Lunch:** `lobia`, `white_chana`, `daal`, `kofte`, `daal_chawal`, `haleem`, `sada_polau`
-  - **Dinner:** `chicken_ginger`, `chicken_steam_roast`, `chicken_handi`, `chicken_tikka_brown_rice`, `chicken_fried_savor_rice`, `biryani`, `chicken_kabli_polau`
-- **Two-step attendance:** Students log in once per day for both lunch and dinner (`students_logged_in`), then decide independently (with a shared daily latent factor) whether to show up for each meal (`students_showed_up`, never used as a demand input). For dinner, `lunch_showup_rate_today` is legitimately available.
-- **Splits & regime shift:**
-  - `train`: Semesters 1–9 (`1,873` rows; trained on non-shortage rows `shortage_flag == 0`)
-  - `val`: Semester 10 (`210` rows)
-  - `test`: Semesters 11–12 (`420` rows; semester 12 introduces a leaner manager and higher veg uptake)
-- **Generator sanity metrics:** `16.7%` overall waste (`4.0%` shortage), `0.881` weekday / `0.793` weekend login rate, `0.830` lunch / `0.924` dinner show-up rate.
-
-## Current Demand Regression Results (`model.py`)
-
-| Model | Val MAE | Val RMSE | Val R² | Test MAE | Test RMSE | Test R² |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Dish average (baseline) | 17.01 | 23.01 | 0.93 | 18.77 | 24.59 | 0.91 |
-| Linear Regression | 12.72 | 15.74 | 0.97 | 14.64 | 18.36 | 0.95 |
-| Decision Tree | 15.91 | 20.03 | 0.94 | 16.99 | 21.22 | 0.93 |
-| Random Forest | 13.19 | 16.37 | 0.96 | 15.50 | 19.41 | 0.94 |
-| RF (ratio target) | 12.31 | 15.74 | 0.97 | 14.70 | 18.55 | 0.95 |
-| ANN (MLP, ratio target) | 13.83 | 17.69 | 0.96 | 15.27 | 19.40 | 0.94 |
-| RF + ANN average | 12.54 | 15.98 | 0.96 | 14.26 | 18.18 | 0.95 |
-
-- **Ensemble test MAE vs. uncensored `true_demand_kg`:** `15.19` kg (vs. `14.26` kg against recorded `qty_eaten_kg`).
-- **Top `rf_ratio` features:** `dish_popularity` (`0.236`), `rolling_7d_avg_showup_rate` (`0.233`), `meal_lunch` (`0.193`), `lunch_showup_rate_today` (`0.138`), `meal_dinner` (`0.132`).
-
-## Roadmap
-
-- [x] Synthetic mess dataset generator with Pakistani menu & sanity diagnostics (`generate_mess_data.py`)
-- [x] Demand regression pipeline & RF + ANN ensemble (`model.py`)
-- [ ] Classification models for `waste_level` and `shortage_flag`
-- [ ] Validation-quantile safety margin recommendation engine & test-set waste reduction simulation
-- [ ] Manager dashboard UI
+- `generate_mess_data.py` — Synthetic dataset generator (`mess_dataset.csv`, `mess_ground_truth.csv`, `sanity_plots.png`)
+- `model.py` — Regression, classification, simulation, and `mess_model.joblib` export
+- `predictor.py` — `MessPredictor` inference wrapper for API/UI integration
+- `documentation.md` / `project_state.md` — Detailed code guide and project state tracker
+- `main.py` — Placeholder app entrypoint

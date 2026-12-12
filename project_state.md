@@ -1,48 +1,41 @@
 # Project State — University Mess Food Waste Predictor
 
-## 1. Goal & Problem Framing
-Reduce university mess food waste using ML models covered in class (Linear/Logistic Regression, Decision Trees, Random Forest, ANN/MLP) plus a safety-margin recommendation engine:
-- Predict **demand** (`qty_eaten_kg`) from pre-cooking features only (no target/post-meal leakage).
-- Predict **waste/shortage risk** (`waste_level`, `shortage_flag`).
-- Recommend cooking quantity as `predicted_eaten + validation_error_quantile(safety_level)` and compare simulated waste/shortage against the baseline mess manager.
+## 1. Goal & Current Architecture
+Forecast meal demand (`qty_eaten_kg`) from pre-cooking data so the mess can choose an optimal cooking quantity (`predicted_demand + validation_quantile_margin`, rounded up to `5 kg`) instead of overcooking.
+Pipeline: `generate_mess_data.py` → `mess_dataset.csv` → `model.py` → `mess_model.joblib` → `predictor.py` (`MessPredictor` API service).
 
-## 2. Workspace Files & Environment
-- **Environment:** Python `>=3.13` (`.python-version`: `3.13`), `pyproject.toml`, `requirements.txt` (`pandas`, `numpy`, `scikit-learn`), local `venv/`.
-- `generate_mess_data.py` — Synthetic dataset generator (`CONFIG`, `DISHES`, `MENU`, `simulate`, `add_history_features`, `sanity_report`, `make_plots`).
-- `mess_dataset.csv` — Model-visible dataset (41 columns, 2,503 rows).
-- `mess_ground_truth.csv` — Evaluation-only hidden truth (`true_demand_kg`, `true_show_prob`, `hidden_daily_z`, `quality_dip`, `surprise_outing`, `local_event`, `temp_actual`, `rain_actual`). Never train on this file.
-- `model.py` — Regression training, comparison, feature importance, and ground-truth evaluation script.
-- `main.py` — Placeholder entrypoint (`Hello from mess-predictor!`).
-- `sanity_plots.png`, `README.md`, `project_state.md`.
+## 2. Workspace Files
+- `generate_mess_data.py` — 12-semester synthetic mess simulator (`CONFIG`, `DISHES`, `MENU`).
+- `mess_dataset.csv` / `mess_ground_truth.csv` — `2,503` rows (`41` cols); ground truth (`true_demand_kg`) is evaluation-only.
+- `model.py` — Trains 7 demand regressors, simulates test-period recommendations, trains shortage & waste-level classifiers, and exports `mess_model.joblib`.
+- `predictor.py` — `MessPredictor` class (`options()`, `schema()`, `predict()`) loading `mess_model.joblib` for API/UI integration.
+- `documentation.md` — Detailed system & code guide for handoff.
+- `main.py`, `pyproject.toml`, `requirements.txt`, `.python-version`, `sanity_plots.png`, `README.md`, `.gitignore`.
 
-## 3. Dataset Snapshot (`generate_mess_data.py`, Seed `42`)
-- **Calendar & menu:** 12 semesters (`n_semesters=12`, Fall 2022 → Spring 2028; 1,253 open days; closed on breaks). **1 dish per meal**: 7 lunch dishes (`lobia`, `white_chana`, `daal`, `kofte`, `daal_chawal`, `haleem`, `sada_polau`) and 7 dinner chicken dishes (`chicken_ginger`, `chicken_steam_roast`, `chicken_handi`, `chicken_tikka_brown_rice`, `chicken_fried_savor_rice`, `biryani`, `chicken_kabli_polau`).
-- **Splits:** `train` `1,873` rows (semesters 1–9, `120`–`187` per dish) | `val` `210` (semester 10) | `test` `420` (semesters 11–12; semester 12 has a leaner-manager + higher-veg-uptake regime shift).
-- **Sanity stats:** Login rate `0.881` weekdays / `0.793` weekends; show-up `0.830` lunch / `0.924` dinner; overall waste `16.7%` (`test` `14.5%`); shortage `4.0%` (`test` `10.5%`); `waste_level` = `Medium` `52.1%`, `Low` `29.2%`, `High` `18.7%`.
+## 3. Dataset Snapshot (Seed `42`)
+- **Scope:** 12 semesters (`Fall 2022` → `Spring 2028`, `1,253` open days), 1 dish per meal across 14 Pakistani dishes (`7` lunch, `7` dinner; `white_chana` included).
+- **Splits:** `train` `1,873` rows (semesters 1–9) | `val` `210` (sem. 10) | `test` `420` (sem. 11–12; sem. 12 has leaner-manager + higher-veg regime shift).
+- **Sanity stats:** Overall waste `16.7%` (`4.0%` shortage); lunch/dinner show-up `0.830` / `0.924`; `waste_level` `Medium 52.1%`, `Low 29.2%`, `High 18.7%`.
 
-## 4. Implemented Modeling & Observed Results (`model.py`)
-- **Setup:** Drops all outcome/leakage/ID columns (`row_id`, `date`, `semester_id`, `semester_idx`, `split`, `students_showed_up`, `qty_eaten_kg`, `waste_kg`, `waste_pct`, `waste_level`, `shortage_flag`, `qty_cooked_kg`); fills `lunch_showup_rate_today` NaNs with `-1`; one-hot encodes `meal`, `dish`, `season`, `semester`, `weather_condition`; trains on non-shortage training rows (`shortage_flag == 0`).
-- **Demand regression results (`.\venv\Scripts\python.exe model.py`):**
-
-| Model | val MAE | val RMSE | val R² | test MAE | test RMSE | test R² |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Dish average (baseline) | 17.01 | 23.01 | 0.93 | 18.77 | 24.59 | 0.91 |
-| Linear Regression | 12.72 | 15.74 | 0.97 | 14.64 | 18.36 | 0.95 |
-| Decision Tree | 15.91 | 20.03 | 0.94 | 16.99 | 21.22 | 0.93 |
-| Random Forest | 13.19 | 16.37 | 0.96 | 15.50 | 19.41 | 0.94 |
-| RF (ratio target) | 12.31 | 15.74 | 0.97 | 14.70 | 18.55 | 0.95 |
-| ANN (MLP, ratio target) | 13.83 | 17.69 | 0.96 | 15.27 | 19.40 | 0.94 |
-| RF + ANN average | 12.54 | 15.98 | 0.96 | 14.26 | 18.18 | 0.95 |
-
+## 4. Observed Results (`.\venv\Scripts\python.exe model.py`)
+- **Demand regression (trained on non-shortage `train` rows):**
+  - `Dish average (baseline)`: test MAE `18.77`, RMSE `24.59`, $R^2$ `0.91`
+  - `Linear Regression`: test MAE `14.64`, RMSE `18.36`, $R^2$ `0.95`
+  - `Decision Tree`: test MAE `16.99`, RMSE `21.22`, $R^2$ `0.93`
+  - `Random Forest` / `RF (ratio target)`: test MAE `15.50` / `14.70`, $R^2$ `0.94` / `0.95`
+  - `ANN (MLP, ratio target)`: test MAE `15.27`, RMSE `19.40`, $R^2$ `0.94`
+  - `RF + ANN average` (deployed in `mess_model.joblib`): val MAE `12.54` ($R^2$ `0.96`), **test MAE `14.26`**, RMSE `18.18`, $R^2$ `0.95` (`15.19` kg MAE vs. uncensored `true_demand_kg`).
 - **Top `rf_ratio` features:** `dish_popularity` (`0.236`), `rolling_7d_avg_showup_rate` (`0.233`), `meal_lunch` (`0.193`), `lunch_showup_rate_today` (`0.138`), `meal_dinner` (`0.132`).
-- **Honest evaluation:** Ensemble test MAE vs. recorded `qty_eaten_kg` = `14.26` kg; vs. uncensored `true_demand_kg` = `15.19` kg.
+- **Test-period recommendation simulation (vs. `true_demand_kg`, `420` meals):**
+  - `Manager (actual)`: `114,030.0` kg cooked, `16,510.8` kg waste (`14.5%`), `10.5%` shortage
+  - `Model @ 80%`: `104,575.0` kg cooked, `7,498.2` kg waste (`7.2%`), `21.0%` shortage
+  - `Model @ 90%`: `107,340.0` kg cooked, `9,798.6` kg waste (`9.1%`), `13.8%` shortage
+  - **`Model @ 95%`**: `110,640.0` kg cooked, `12,770.1` kg waste (**`11.5%`**), **`6.7%` shortage** (beats manager on both waste and shortage)
+- **Classification & derived risk:**
+  - `shortage_flag`: `Logistic Regression` test recall `0.84` (`F1 = 0.40`); `Random Forest` precision `0.42` / recall `0.11` (`F1 = 0.18`); rule-based `qty_cooked_kg < ens_pred + q80` achieves precision `0.38`, recall `0.45`, `F1 = 0.41`.
+  - `waste_level`: direct classifiers reach `0.45–0.54` test accuracy (`most-common-class` `0.462`); deriving `waste_level` from `qty_cooked_kg - ens_pred` reaches **`0.607` test accuracy** (`0.533` macro F1, `14.0` kg waste MAE).
+- **Inference service (`predictor.py`):** Verified `MessPredictor` loads `mess_model.joblib` and returns structured demand, recommendation, and planned-cook comparison JSON.
 
-## 5. Changelog
-- Configured Pakistani lunch/dinner menus (`white_chana` replacing `chickpeas`), 1 dish per meal, dynamic semester-based splits, and 12 semesters (`2,503` rows).
-- Set up Python `3.13` `venv`, `pyproject.toml`, `requirements.txt`, and `main.py`.
-- Implemented `model.py` covering 7 regression baselines/models (including ratio-target RF/MLP and RF+ANN ensemble), feature importances, and uncensored ground-truth MAE check.
-
-## 6. Next Steps
-1. **Classification models:** Predict `waste_level` and `shortage_flag` (Logistic Regression, Decision Tree, Random Forest, ANN) with accuracy/precision/recall/confusion matrix.
-2. **Recommendation & simulation:** Compute validation under-prediction error quantiles (`80%`, `90%`, `95%` safety levels) and simulate test-set waste reduction vs. shortage rate against the baseline manager (evaluated on `true_demand_kg`).
-3. **App / Dashboard:** Build manager-facing interface (e.g., Streamlit or `main.py` workflow) taking date, meal, dish, and safety level to output predicted demand, expected waste, and recommended cook kg.
+## 5. Next Steps
+1. Build a FastAPI backend around `MessPredictor` (`predictor.py`) and connect a frontend dashboard (replacing placeholder `main.py`).
+2. Add model/API unit tests or calibration tooling if real mess logs become available.
