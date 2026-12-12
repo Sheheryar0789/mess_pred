@@ -1,41 +1,98 @@
 # Project State — University Mess Food Waste Predictor
 
-## 1. Goal & Current Architecture
-Forecast meal demand (`qty_eaten_kg`) from pre-cooking data so the mess can choose an optimal cooking quantity (`predicted_demand + validation_quantile_margin`, rounded up to `5 kg`) instead of overcooking.
-Pipeline: `generate_mess_data.py` → `mess_dataset.csv` → `model.py` → `mess_model.joblib` → `predictor.py` (`MessPredictor` API service).
+## Current status
 
-## 2. Workspace Files
-- `generate_mess_data.py` — 12-semester synthetic mess simulator (`CONFIG`, `DISHES`, `MENU`).
-- `mess_dataset.csv` / `mess_ground_truth.csv` — `2,503` rows (`41` cols); ground truth (`true_demand_kg`) is evaluation-only.
-- `model.py` — Trains 7 demand regressors, simulates test-period recommendations, trains shortage & waste-level classifiers, and exports `mess_model.joblib`.
-- `predictor.py` — `MessPredictor` class (`options()`, `schema()`, `predict()`) loading `mess_model.joblib` for API/UI integration.
-- `documentation.md` — Detailed system & code guide for handoff.
-- `main.py`, `pyproject.toml`, `requirements.txt`, `.python-version`, `sanity_plots.png`, `README.md`, `.gitignore`.
+The model-training, Prefect workflow, FastAPI service, ML checks, and automated tests are implemented. Dockerization, CI/CD, and the final project report are outside this repository work.
 
-## 3. Dataset Snapshot (Seed `42`)
-- **Scope:** 12 semesters (`Fall 2022` → `Spring 2028`, `1,253` open days), 1 dish per meal across 14 Pakistani dishes (`7` lunch, `7` dinner; `white_chana` included).
-- **Splits:** `train` `1,873` rows (semesters 1–9) | `val` `210` (sem. 10) | `test` `420` (sem. 11–12; sem. 12 has leaner-manager + higher-veg regime shift).
-- **Sanity stats:** Overall waste `16.7%` (`4.0%` shortage); lunch/dinner show-up `0.830` / `0.924`; `waste_level` `Medium 52.1%`, `Low 29.2%`, `High 18.7%`.
+## Current architecture
 
-## 4. Observed Results (`.\venv\Scripts\python.exe model.py`)
-- **Demand regression (trained on non-shortage `train` rows):**
-  - `Dish average (baseline)`: test MAE `18.77`, RMSE `24.59`, $R^2$ `0.91`
-  - `Linear Regression`: test MAE `14.64`, RMSE `18.36`, $R^2$ `0.95`
-  - `Decision Tree`: test MAE `16.99`, RMSE `21.22`, $R^2$ `0.93`
-  - `Random Forest` / `RF (ratio target)`: test MAE `15.50` / `14.70`, $R^2$ `0.94` / `0.95`
-  - `ANN (MLP, ratio target)`: test MAE `15.27`, RMSE `19.40`, $R^2$ `0.94`
-  - `RF + ANN average` (deployed in `mess_model.joblib`): val MAE `12.54` ($R^2$ `0.96`), **test MAE `14.26`**, RMSE `18.18`, $R^2$ `0.95` (`15.19` kg MAE vs. uncensored `true_demand_kg`).
-- **Top `rf_ratio` features:** `dish_popularity` (`0.236`), `rolling_7d_avg_showup_rate` (`0.233`), `meal_lunch` (`0.193`), `lunch_showup_rate_today` (`0.138`), `meal_dinner` (`0.132`).
-- **Test-period recommendation simulation (vs. `true_demand_kg`, `420` meals):**
-  - `Manager (actual)`: `114,030.0` kg cooked, `16,510.8` kg waste (`14.5%`), `10.5%` shortage
-  - `Model @ 80%`: `104,575.0` kg cooked, `7,498.2` kg waste (`7.2%`), `21.0%` shortage
-  - `Model @ 90%`: `107,340.0` kg cooked, `9,798.6` kg waste (`9.1%`), `13.8%` shortage
-  - **`Model @ 95%`**: `110,640.0` kg cooked, `12,770.1` kg waste (**`11.5%`**), **`6.7%` shortage** (beats manager on both waste and shortage)
-- **Classification & derived risk:**
-  - `shortage_flag`: `Logistic Regression` test recall `0.84` (`F1 = 0.40`); `Random Forest` precision `0.42` / recall `0.11` (`F1 = 0.18`); rule-based `qty_cooked_kg < ens_pred + q80` achieves precision `0.38`, recall `0.45`, `F1 = 0.41`.
-  - `waste_level`: direct classifiers reach `0.45–0.54` test accuracy (`most-common-class` `0.462`); deriving `waste_level` from `qty_cooked_kg - ens_pred` reaches **`0.607` test accuracy** (`0.533` macro F1, `14.0` kg waste MAE).
-- **Inference service (`predictor.py`):** Verified `MessPredictor` loads `mess_model.joblib` and returns structured demand, recommendation, and planned-cook comparison JSON.
+```text
+generate_mess_data.py
+        -> datasets/mess_dataset.csv
+        -> flows/training_flow.py
+        -> artifacts/mess_models.joblib
+        -> main.py (FastAPI)
+```
 
-## 5. Next Steps
-1. Build a FastAPI backend around `MessPredictor` (`predictor.py`) and connect a frontend dashboard (replacing placeholder `main.py`).
-2. Add model/API unit tests or calibration tooling if real mess logs become available.
+The dataset contains exactly six columns:
+
+- `students_logged_in`
+- `weekday` (`1` through `7`)
+- `dish`
+- `meal` (`lunch` or `dinner`)
+- `food_quantity` (planned food, rounded to 5 kg)
+- `shortage_flag` (`0` or `1`)
+
+## Implemented ML design
+
+| Component | Inputs | Target | Training data / model |
+| --- | --- | --- | --- |
+| Quantity regression | `students_logged_in`, `weekday`, `dish`, `meal` | `food_quantity` | Non-shortage rows only; logs a global-mean baseline and compares Random Forest Regressor with ANN/MLP on validation MAE. |
+| Shortage classification | Regression inputs plus `food_quantity` | `shortage_flag` | All rows; Random Forest Classifier with balanced class weights. |
+
+Both pipelines standardize numeric inputs and one-hot encode `dish` and `meal`. The saved regression model is whichever candidate has lower validation MAE; the baseline is comparison-only.
+
+## Latest local training result
+
+Dataset: `2,520` generated rows using seed `42`.
+
+- Shortage rate: `22.6%`.
+- Baseline regression test MAE / RMSE / R²: `68.345 kg` / `76.016 kg` / `-0.001`.
+- Selected regression model: Random Forest Regressor.
+- Regression validation MAE: `8.587 kg` (ANN: `8.670 kg`).
+- Regression test MAE / RMSE / R²: `8.128 kg` / `10.568 kg` / `0.981`.
+- Classification test accuracy / precision / recall / F1: `0.857` / `0.654` / `0.781` / `0.712`.
+
+These values can change when the synthetic dataset seed, size, or generator rules change.
+
+## Implemented application components
+
+- `generate_mess_data.py` — creates the six-column synthetic dataset.
+- `model.py` — validates data, trains/evaluates models, and writes the Joblib artifact.
+- `predictor.py` — validated inference layer over the saved artifact.
+- `flows/training_flow.py` — Prefect tasks for ingestion, validation, feature preparation, training, ML checks, and persistence.
+- `ml_checks.py` — data integrity, metric validation, basic drift flags, and Evidently PSI report generation.
+- `main.py` — FastAPI application.
+- `tests/` — generator/data, model/predictor, ML-check, and API-contract tests.
+
+Every training run writes an immutable artifact under `artifacts/versions/` and records it in `artifacts/model_registry.json`. `artifacts/mess_models.joblib` remains the current API artifact.
+
+## API status
+
+The API routes are implemented:
+
+- `GET /health`
+- `GET /metadata`
+- `POST /predict`
+- `POST /shortage-risk`
+
+Full route descriptions, JSON examples, and runnable `curl` requests are in [documentation.md](documentation.md#fastapi-service).
+
+The application logs model startup/version information, request operational metadata, validation rejections, and unexpected failures without recording request bodies.
+
+## Prefect reliability
+
+The Prefect flow has retries for ingestion, validation, training, quality checks, and artifact persistence. It catches flow failures, sends a success/failure notification when `DISCORD_WEBHOOK_URL` in `flows/training_flow.py` is configured, logs a skipped notification when it is empty, and re-raises failures so they are visible to the caller.
+
+## How to run
+
+From an activated virtual environment:
+
+```bash
+python generate_mess_data.py --out datasets
+python flows/training_flow.py
+uvicorn main:app --reload
+pytest
+```
+
+Fresh-clone instructions for Linux and Windows PowerShell are in [documentation.md](documentation.md#start-from-a-fresh-github-clone).
+
+## Verification
+
+The current automated suite passes:
+
+```text
+12 passed
+```
+
+The model artifact is deliberately ignored by Git. Run the generator and training flow after cloning before starting the API.

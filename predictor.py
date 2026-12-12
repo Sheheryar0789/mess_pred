@@ -1,118 +1,135 @@
-"""
-predictor.py - service layer for the mess food-waste model.
-Plain Python in, plain Python out (dicts / floats / strings / bools), so a FastAPI
-(or any other) wrapper can call it directly and return the result as JSON.
-Requires mess_model.joblib, which model.py writes at the end of a run.
-"""
+"""Inference layer for the trained mess food-quantity and shortage models."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Mapping
+
+import joblib
 import numpy as np
 import pandas as pd
-import joblib
 
-SAFETY_LEVELS = [0.80, 0.90, 0.95]
-DEFAULT_SAFETY = 0.90
-OPTIONAL_FIELDS = {"lunch_showup_rate_today"}      # only known for dinner
+from model import CLASSIFICATION_FEATURES, REGRESSION_FEATURES
 
 
 class MessPredictor:
-    def __init__(self, path="mess_model.joblib"):
-        a = joblib.load(path)
-        self.rf, self.ann, self.scaler = a["rf_ratio"], a["ann"], a["scaler"]
-        self.x_columns, self.fields, self.cat_cols = a["x_columns"], a["raw_fields"], a["cat_cols"]
-        self._options, self.val_errors = a["options"], a["val_errors"]
-        self.waste_low, self.waste_high = a["waste_low"], a["waste_high"]
+    """Load one trained artifact and expose validated Python predictions."""
 
-    # ---------- for building the frontend form ----------
-    def options(self):
-        """Dropdown values + safety slider settings."""
-        return {**self._options, "safety_levels": SAFETY_LEVELS, "default_safety_level": DEFAULT_SAFETY}
+    def __init__(self, model_path: str | Path = "artifacts/mess_models.joblib"):
+        self.model_path = Path(model_path)
+        if not self.model_path.exists():
+            raise FileNotFoundError(
+                f"Model artifact not found at {self.model_path}. "
+                "Run the Prefect training flow or model.py first."
+            )
+        artifact = joblib.load(self.model_path)
+        self.regression_model = artifact["regression_model"]
+        self.classification_model = artifact["classification_model"]
+        self.regression_features = artifact.get(
+            "regression_features", REGRESSION_FEATURES
+        )
+        self.classification_features = artifact.get(
+            "classification_features", CLASSIFICATION_FEATURES
+        )
+        self.options_data = artifact["options"]
+        self.metrics = artifact.get("metrics", {})
+        self.artifact_version = artifact.get("artifact_version", 1)
+        self.created_at_utc = artifact.get("created_at_utc")
 
-    def schema(self):
-        """Every input field the model needs (send these in `inputs`)."""
-        return [{"name": f,
-                 "type": "category" if f in self.cat_cols else "number",
-                 "options": self._options.get(f),
-                 "required": f not in OPTIONAL_FIELDS} for f in self.fields]
-
-    # ---------- main call ----------
-    def predict(self, inputs, safety_level=DEFAULT_SAFETY, planned_cook_kg=None):
-        """
-        inputs          dict with every field from schema() (known BEFORE cooking)
-        safety_level    0.50-0.99, how sure we want to be of not running short
-        planned_cook_kg optional: the amount the kitchen usually cooks; adds a 'planned' block
-        Raises ValueError with a readable message on bad input.
-        """
-        if not 0.5 <= float(safety_level) <= 0.99:
-            raise ValueError("safety_level must be between 0.50 and 0.99")
-        row = self._validate(inputs)
-        X = self._encode(row)
-        logged = row["students_logged_in"]
-
-        rf_kg = self.rf.predict(X)[0] * logged
-        ann_kg = self.ann.predict(self.scaler.transform(X))[0] / 100 * logged
-        demand = float((rf_kg + ann_kg) / 2)
-
-        margin = float(np.quantile(self.val_errors, safety_level))
-        recommended = float(np.ceil((demand + margin) / 5) * 5)
-
-        result = {
-            "predicted_demand_kg": round(demand, 1),
-            "safety_level": float(safety_level),
-            "safety_margin_kg": round(margin, 1),
-            "recommended_cook_kg": recommended,
-            "expected_waste_at_recommended_kg": round(max(recommended - demand, 0), 1),
-            "planned": None,
+    def options(self) -> dict[str, Any]:
+        """Return valid categorical choices and core input constraints."""
+        return {
+            **self.options_data,
+            "weekday": {"minimum": 1, "maximum": 7},
+            "students_logged_in": {"minimum": 1},
+            "food_quantity": {"minimum": 1, "multiple_of": 5},
         }
-        if planned_cook_kg is not None:
-            planned = float(planned_cook_kg)
-            if planned <= 0:
-                raise ValueError("planned_cook_kg must be positive")
-            waste = max(planned - demand, 0)
-            pct = waste / planned
-            level = "Low" if pct < self.waste_low else ("Medium" if pct < self.waste_high else "High")
-            result["planned"] = {
-                "cook_kg": planned,
-                "predicted_waste_kg": round(waste, 1),
-                "predicted_waste_pct": round(100 * pct, 1),
-                "waste_level": level,
-                "shortage_risk": bool(planned < demand + margin),
-                "saving_if_recommended_kg": round(planned - recommended, 1),
-            }
-        return result
 
-    # ---------- internals ----------
-    def _validate(self, inputs):
-        row = dict(inputs)
-        if row.get("meal") == "lunch" or "lunch_showup_rate_today" not in row:
-            row["lunch_showup_rate_today"] = -1.0          # same value used in training
-        missing = [f for f in self.fields if f not in row]
+    def metadata(self) -> dict[str, Any]:
+        """Return artifact metadata for API clients and debugging."""
+        return {
+            "artifact_version": self.artifact_version,
+            "created_at_utc": self.created_at_utc,
+            "options": self.options(),
+            "metrics": self.metrics,
+        }
+
+    def recommend_food(self, inputs: Mapping[str, Any]) -> float:
+        """Predict and round the recommended cooking amount up to 5 kg."""
+        row = self._validate_core_inputs(inputs)
+        prediction = float(
+            self.regression_model.predict(
+                pd.DataFrame([row], columns=self.regression_features)
+            )[0]
+        )
+        return float(np.ceil(max(prediction, 5) / 5) * 5)
+
+    def predict_shortage(
+        self, inputs: Mapping[str, Any], food_quantity: float
+    ) -> dict[str, Any]:
+        """Predict shortage risk for a kitchen-provided planned amount."""
+        row = self._validate_core_inputs(inputs)
+        quantity = self._validate_food_quantity(food_quantity)
+        classifier_row = {**row, "food_quantity": quantity}
+        frame = pd.DataFrame([classifier_row], columns=self.classification_features)
+        probability = float(self.classification_model.predict_proba(frame)[0, 1])
+        return {
+            "food_quantity": quantity,
+            "shortage_probability": round(probability, 4),
+            "shortage_flag": bool(probability >= 0.5),
+        }
+
+    def predict(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
+        """Recommend food first, then assess shortage risk for that amount."""
+        food_quantity = self.recommend_food(inputs)
+        shortage = self.predict_shortage(inputs, food_quantity)
+        return {
+            "recommended_food_quantity": food_quantity,
+            **shortage,
+        }
+
+    def _validate_core_inputs(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
+        required = set(self.regression_features)
+        missing = sorted(required - set(inputs))
         if missing:
             raise ValueError(f"Missing input fields: {missing}")
-        for c in self.cat_cols:
-            if row[c] not in self._options[c]:
-                raise ValueError(f"Invalid {c}: {row[c]!r}. Allowed: {self._options[c]}")
-        for f in self.fields:
-            if f not in self.cat_cols:
-                try:
-                    row[f] = float(row[f])
-                except (TypeError, ValueError):
-                    raise ValueError(f"Field {f} must be a number, got {row[f]!r}")
-        if row["students_logged_in"] <= 0:
-            raise ValueError("students_logged_in must be positive")
-        return {f: row[f] for f in self.fields}
 
-    def _encode(self, row):
-        df = pd.get_dummies(pd.DataFrame([row]), columns=self.cat_cols)
-        return df.reindex(columns=self.x_columns, fill_value=0).astype(float)
+        try:
+            students_logged_in = int(inputs["students_logged_in"])
+            weekday = int(inputs["weekday"])
+        except (TypeError, ValueError) as error:
+            raise ValueError("students_logged_in and weekday must be integers.") from error
 
+        if students_logged_in <= 0:
+            raise ValueError("students_logged_in must be positive.")
+        if not 1 <= weekday <= 7:
+            raise ValueError("weekday must be between 1 and 7.")
 
-if __name__ == "__main__":
-    # demo: take one real test-semester row and print what the API would return
-    import json
-    d = pd.read_csv("datasets/mess_dataset.csv")
-    r = d[d.split == "test"].iloc[100]
-    p = MessPredictor()
-    inputs = {f: (r[f].item() if hasattr(r[f], "item") else r[f]) for f in p.fields}
-    if r["meal"] == "lunch":
-        inputs.pop("lunch_showup_rate_today", None)
-    print(json.dumps(p.predict(inputs, 0.90, planned_cook_kg=float(r["qty_cooked_kg"])), indent=2))
-    print("actual eaten kg:", r["qty_eaten_kg"], "| meal:", r["meal"], "| dish:", r["dish"])
+        dish = str(inputs["dish"]).strip()
+        meal = str(inputs["meal"]).strip().lower()
+        if dish not in self.options_data["dish"]:
+            raise ValueError(
+                f"Invalid dish: {dish!r}. Allowed values: {self.options_data['dish']}"
+            )
+        if meal not in self.options_data["meal"]:
+            raise ValueError(
+                f"Invalid meal: {meal!r}. Allowed values: {self.options_data['meal']}"
+            )
+        return {
+            "students_logged_in": students_logged_in,
+            "weekday": weekday,
+            "dish": dish,
+            "meal": meal,
+        }
+
+    @staticmethod
+    def _validate_food_quantity(food_quantity: float) -> float:
+        try:
+            quantity = float(food_quantity)
+        except (TypeError, ValueError) as error:
+            raise ValueError("food_quantity must be a number.") from error
+        if quantity <= 0:
+            raise ValueError("food_quantity must be positive.")
+        if quantity % 5 != 0:
+            raise ValueError("food_quantity must be in 5 kg increments.")
+        return quantity
