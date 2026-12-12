@@ -16,7 +16,7 @@ def scores(y_true, pred):
 results = {}
 
 # ---------- load and prepare ----------
-data = pd.read_csv("mess_dataset.csv", parse_dates=["date"])
+data = pd.read_csv("datasets/mess_dataset.csv", parse_dates=["date"])
 data["lunch_showup_rate_today"] = data["lunch_showup_rate_today"].fillna(-1)
 
 drop = ["row_id", "date", "semester_id", "semester_idx", "split", "students_showed_up",
@@ -84,7 +84,7 @@ print("\nTop 10 features:")
 print(imp.head(10).round(3))
 
 # ---------- honest check against true demand ----------
-truth = pd.read_csv("mess_ground_truth.csv").set_index("row_id")["true_demand_kg"]
+truth = pd.read_csv("datasets/mess_ground_truth.csv").set_index("row_id")["true_demand_kg"]
 true_kg = data["row_id"].map(truth)      # separate Series, not part of X
 print("\nEnsemble test MAE vs recorded eaten:", round(mean_absolute_error(y[te], ens_pred[te]), 2))
 print("Ensemble test MAE vs true demand:   ", round(mean_absolute_error(true_kg[te], ens_pred[te]), 2))

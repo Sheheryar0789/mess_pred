@@ -7,7 +7,7 @@ Outputs (in --out directory):
   mess_ground_truth.csv  -> hidden truth (uncensored demand, hidden factors); NEVER train on this
 
 One row = date x meal x dish.
-Run:  python generate_mess_data.py --out . --plots
+Run:  python generate_mess_data.py --out datasets --plots
 """
 import argparse
 import os
@@ -467,7 +467,7 @@ def make_plots(df, out):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=".")
+    ap.add_argument("--out", default="datasets")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--plots", action="store_true")
     a = ap.parse_args()

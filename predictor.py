@@ -108,7 +108,7 @@ class MessPredictor:
 if __name__ == "__main__":
     # demo: take one real test-semester row and print what the API would return
     import json
-    d = pd.read_csv("mess_dataset.csv")
+    d = pd.read_csv("datasets/mess_dataset.csv")
     r = d[d.split == "test"].iloc[100]
     p = MessPredictor()
     inputs = {f: (r[f].item() if hasattr(r[f], "item") else r[f]) for f in p.fields}
