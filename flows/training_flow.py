@@ -21,7 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 # Paste your Discord webhook URL between the quotes to enable notifications.
 # Leave empty to disable them.
-DISCORD_WEBHOOK_URL = ""
+DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/1581504895574351892/A5HoxU9ltIpwXb77ehQQnrqQmctZErAhKvNPDt8HikZAhZX669lUJFVTQlwjc6X8PkXh"
 
 from ml_checks import (
     detect_obvious_drift,
