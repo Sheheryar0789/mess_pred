@@ -1,0 +1,77 @@
+# Full stack: API + Prefect server + Prefect worker/trainer + Postgres.
+#
+#   docker compose up --build            # API on :8000, Prefect UI on :4200
+#   docker compose run --rm trainer      # re-train now via Prefect (new model version)
+#   docker compose restart api           # make the API load the new model
+#
+# Optional: export DISCORD_WEBHOOK_URL=... first to enable notifications.
+
+name: mess-predictor
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: prefect
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-prefect}
+      POSTGRES_DB: prefect
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prefect -d prefect"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  prefect-server:
+    image: prefecthq/prefect:2-python3.12
+    command: prefect server start --host 0.0.0.0
+    environment:
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://prefect:${POSTGRES_PASSWORD:-prefect}@postgres:5432/prefect
+      PREFECT_SERVER_API_HOST: 0.0.0.0
+    ports:
+      - "4200:4200"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  api:
+    build: .
+    image: mess-predictor:latest
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_PATH: /app/artifacts/mess_models.joblib
+    volumes:
+      # An empty named volume is pre-populated from the model baked into the
+      # image; the trainer service then overwrites it with newer versions.
+      - artifacts:/app/artifacts
+    restart: unless-stopped
+
+  # Runs the Prefect training flow against the Prefect server (UI shows the run),
+  # writes the new model into the shared volume, then exits.
+  trainer:
+    build: .
+    image: mess-predictor:latest
+    command: ["python", "flows/training_flow.py"]
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    volumes:
+      - artifacts:/app/artifacts
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+    profiles: ["train"]
+
+volumes:
+  pgdata:
+  artifacts:
