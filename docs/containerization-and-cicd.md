@@ -36,6 +36,7 @@ docker compose restart api                    # load the newly trained model
 | `postgres` | postgres:16-alpine | Prefect metadata database |
 | `prefect-server` | prefecthq/prefect:2-python3.12 | Prefect API + UI |
 | `api` | built from `Dockerfile` | FastAPI prediction service |
+| `scheduler` | built from `Dockerfile` | Prefect 2 deployment served without a worker: weekly retraining plus run-from-UI |
 | `trainer` (profile `train`) | built from `Dockerfile` | Runs the Prefect flow, writes to the shared `artifacts` volume |
 
 ## CI/CD pipeline (`.github/workflows/ci-cd.yml`)
@@ -58,6 +59,6 @@ flowchart LR
 | Model training trigger | `model-quality` runs the Prefect flow on every push, weekly (cron) and on manual dispatch |
 | Drift / metric gating (DeepChecks equivalent) | Evidently report + drift flags + R2/MAE/F1 thresholds; failure blocks image build and deploy |
 | Container image build | `docker` job: buildx with GitHub Actions cache, smoke test of `/health` and `/predict`, push to `ghcr.io/<owner>/mess-pred` |
-| Deployment | `deploy` job (main only, `production` environment): calls `DEPLOY_HOOK_URL` and posts to Discord |
+| Deployment | `deploy` job (main only, `production` environment): deploys the exact tested image to a live Render URL through the deploy hook, then verifies the live `/health` reports the new model version; see [deployment.md](deployment.md) |
 
-Repository secrets (optional): `DISCORD_WEBHOOK_URL` (CI deploy notice), `DEPLOY_HOOK_URL`.
+Repository settings: secret `DEPLOY_HOOK_URL` and variable `DEPLOY_URL` (live deployment), optional secret `DISCORD_WEBHOOK_URL` (deploy notice).

@@ -93,6 +93,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+      version: ${{ steps.smoke.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -103,7 +106,8 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short
-      # Build locally first (cached) so we can smoke-test before pushing.
+      # Build once (cached). The exact image that passes the smoke test below is
+      # the one that gets pushed and deployed - it is never rebuilt.
       - name: Build image
         uses: docker/build-push-action@v6
         with:
@@ -113,52 +117,98 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test the container
+        id: smoke
         run: |
           docker run -d --name api -p 8000:8000 mess-pred:ci
           for i in $(seq 1 30); do
-            curl -fs http://localhost:8000/health && break || sleep 2
+            curl -fs http://localhost:8000/health > /dev/null && break || sleep 2
           done
-          curl -fs http://localhost:8000/health
+          HEALTH=$(curl -fs http://localhost:8000/health)
+          echo "$HEALTH"
+          echo "version=$(echo "$HEALTH" | jq -r .artifact_version)" >> "$GITHUB_OUTPUT"
           curl -fs -X POST http://localhost:8000/predict \
             -H 'Content-Type: application/json' \
             -d '{"students_logged_in":1050,"weekday":3,"dish":"Biryani","meal":"dinner"}'
           docker logs api
           docker rm -f api
+      - name: Compute immutable image reference
+        id: ref
+        run: |
+          echo "image=${IMAGE_NAME,,}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push image to GitHub Container Registry
+      - name: Push the tested image to GitHub Container Registry
         if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker tag mess-pred:ci "$tag"
+            docker push "$tag"
+          done
 
-  # 5. Deployment ------------------------------------------------------------
+  # 5. Deployment --------------------------------------------------------------
+  # Live URL: Render web service running ghcr.io/<owner>/mess-pred (see render.yaml
+  # and docs/deployment.md). Repository settings used by this job:
+  #   secret   DEPLOY_HOOK_URL  Render deploy hook URL of the service
+  #   variable DEPLOY_URL       public URL, e.g. https://mess-pred.onrender.com
   deploy:
-    name: Deploy
+    name: Deploy to live URL
     runs-on: ubuntu-latest
     needs: [docker]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    environment: production
+    environment:
+      name: production
+      url: ${{ vars.DEPLOY_URL }}
     steps:
-      # Option A (default): trigger a Render/Railway-style deploy hook that pulls
-      #   ghcr.io/<owner>/mess-pred:latest. Add the hook URL as a repository secret.
-      - name: Trigger deployment
+      # Image-backed Render services do not redeploy on their own; the hook with
+      # imgURL deploys exactly the image tag that was just tested and pushed.
+      - name: Trigger deployment of the tested image
+        id: trigger
         env:
           DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+          IMAGE: ${{ needs.docker.outputs.image }}
         run: |
           if [ -z "$DEPLOY_HOOK_URL" ]; then
-            echo "::notice::DEPLOY_HOOK_URL secret not set - image was published to GHCR but no host was notified."
+            echo "::warning::DEPLOY_HOOK_URL secret is not set, so nothing was deployed. See docs/deployment.md."
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          curl -fsS -X POST "$DEPLOY_HOOK_URL"
+          ENCODED=$(jq -rn --arg u "$IMAGE" '$u|@uri')
+          curl -fsS -X POST "${DEPLOY_HOOK_URL}&imgURL=${ENCODED}"
+          echo
+          echo "Requested deploy of $IMAGE"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+      # Proves the new model version is really being served at the public URL.
+      - name: Verify the live service runs the new image
+        if: steps.trigger.outputs.deployed == 'true'
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+          EXPECTED: ${{ needs.docker.outputs.version }}
+        run: |
+          if [ -z "$DEPLOY_URL" ]; then
+            echo "::warning::DEPLOY_URL variable is not set - skipping live verification."
+            exit 0
+          fi
+          URL="${DEPLOY_URL%/}"
+          for i in $(seq 1 60); do
+            LIVE=$(curl -fs --max-time 20 "$URL/health" | jq -r .artifact_version 2>/dev/null || true)
+            echo "attempt $i: live model version='$LIVE' expected='$EXPECTED'"
+            if [ "$LIVE" = "$EXPECTED" ]; then
+              echo "Live deployment is serving the new image."
+              curl -fs -X POST "$URL/predict" -H 'Content-Type: application/json' \
+                -d '{"students_logged_in":1050,"weekday":3,"dish":"Biryani","meal":"dinner"}'
+              echo
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Live service did not report version $EXPECTED within 15 minutes."
+          exit 1
       - name: Notify Discord
         if: always()
         env:

@@ -1,0 +1,14 @@
+# Render Blueprint: runs the image published by the CI/CD pipeline.
+# Create it once: Render dashboard -> New -> Blueprint -> pick this repository.
+# Afterwards GitHub Actions deploys new images through the service's deploy hook.
+services:
+  - type: web
+    name: mess-pred
+    runtime: image
+    image:
+      url: ghcr.io/sheheryar0789/mess-pred:latest
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"

@@ -1,7 +1,9 @@
 # Full stack: API + Prefect server + Prefect worker/trainer + Postgres.
 #
 #   docker compose up --build            # API on :8000, Prefect UI on :4200
-#   docker compose run --rm trainer      # re-train now via Prefect (new model version)
+#   docker compose run --rm trainer      # re-train once, right now
+#   (the `scheduler` service also retrains weekly; start a run from the Prefect UI
+#    via Deployments -> mess-model-training-weekly -> Run -> Quick run)
 #   docker compose restart api           # make the API load the new model
 #
 # Optional: export DISCORD_WEBHOOK_URL=... first to enable notifications.
@@ -54,6 +56,22 @@ services:
       # An empty named volume is pre-populated from the model baked into the
       # image; the trainer service then overwrites it with newer versions.
       - artifacts:/app/artifacts
+    restart: unless-stopped
+
+  # Prefect 2 deployment WITHOUT a worker: flow.serve() registers the deployment
+  # on the server and runs scheduled / UI-triggered training runs itself.
+  scheduler:
+    build: .
+    image: mess-predictor:latest
+    command: ["python", "flows/serve.py"]
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+      TRAINING_CRON: ${TRAINING_CRON:-0 3 * * 1}
+    volumes:
+      - artifacts:/app/artifacts
+    depends_on:
+      prefect-server:
+        condition: service_healthy
     restart: unless-stopped
 
   # Runs the Prefect training flow against the Prefect server (UI shows the run),
