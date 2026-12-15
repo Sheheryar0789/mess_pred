@@ -152,10 +152,11 @@ jobs:
           done
 
   # 5. Deployment --------------------------------------------------------------
-  # Live URL: Render web service running ghcr.io/<owner>/mess-pred (see render.yaml
-  # and docs/deployment.md). Repository settings used by this job:
-  #   secret   DEPLOY_HOOK_URL  Render deploy hook URL of the service
-  #   variable DEPLOY_URL       public URL, e.g. https://mess-pred.onrender.com
+  # Live URL: a Hugging Face Docker Space that runs the image published to
+  # ghcr.io/<owner>/mess-pred (see docs/deployment.md). Settings used by this job:
+  #   secret   HF_TOKEN    Hugging Face access token with write access
+  #   variable HF_SPACE    Space id, e.g. your-username/mess-pred
+  #   variable DEPLOY_URL  public URL, e.g. https://your-username-mess-pred.hf.space
   deploy:
     name: Deploy to live URL
     runs-on: ubuntu-latest
@@ -165,22 +166,32 @@ jobs:
       name: production
       url: ${{ vars.DEPLOY_URL }}
     steps:
-      # Image-backed Render services do not redeploy on their own; the hook with
-      # imgURL deploys exactly the image tag that was just tested and pushed.
-      - name: Trigger deployment of the tested image
+      - uses: actions/checkout@v4
+      # The Space repo only holds a README (Space settings) and a Dockerfile whose
+      # single line is FROM <the exact image tag that was just tested and pushed>.
+      # Pushing it makes Hugging Face rebuild and restart the Space.
+      - name: Publish the tested image to the Hugging Face Space
         id: trigger
         env:
-          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE }}
           IMAGE: ${{ needs.docker.outputs.image }}
         run: |
-          if [ -z "$DEPLOY_HOOK_URL" ]; then
-            echo "::warning::DEPLOY_HOOK_URL secret is not set, so nothing was deployed. See docs/deployment.md."
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "::warning::HF_TOKEN secret and/or HF_SPACE variable is not set, so nothing was deployed. See docs/deployment.md."
             echo "deployed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ENCODED=$(jq -rn --arg u "$IMAGE" '$u|@uri')
-          curl -fsS -X POST "${DEPLOY_HOOK_URL}&imgURL=${ENCODED}"
-          echo
+          HF_USER="${HF_SPACE%%/*}"
+          git clone --depth 1 "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" space
+          cp deploy/huggingface/README.md space/README.md
+          printf 'FROM %s\n' "$IMAGE" > space/Dockerfile
+          cd space
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add README.md Dockerfile
+          git commit --allow-empty -m "Deploy ${IMAGE}"
+          git push origin HEAD:main
           echo "Requested deploy of $IMAGE"
           echo "deployed=true" >> "$GITHUB_OUTPUT"
       # Proves the new model version is really being served at the public URL.
@@ -207,7 +218,7 @@ jobs:
             fi
             sleep 15
           done
-          echo "::error::Live service did not report version $EXPECTED within 15 minutes."
+          echo "::error::Live service did not report version $EXPECTED within 15 minutes. Check the Space's Logs tab on Hugging Face."
           exit 1
       - name: Notify Discord
         if: always()

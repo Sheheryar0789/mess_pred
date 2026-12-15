@@ -48,7 +48,7 @@ flowchart LR
     L --> M[model-quality<br/>generate data, validate,<br/>Prefect training, drift + metric gate]
     T --> D[docker<br/>build, smoke test, push to GHCR]
     M --> D
-    D --> R[deploy<br/>deploy hook + Discord notice]
+    D --> R[deploy<br/>Space push + Discord notice]
 ```
 
 | Requirement | Where |
@@ -59,6 +59,6 @@ flowchart LR
 | Model training trigger | `model-quality` runs the Prefect flow on every push, weekly (cron) and on manual dispatch |
 | Drift / metric gating (DeepChecks equivalent) | Evidently report + drift flags + R2/MAE/F1 thresholds; failure blocks image build and deploy |
 | Container image build | `docker` job: buildx with GitHub Actions cache, smoke test of `/health` and `/predict`, push to `ghcr.io/<owner>/mess-pred` |
-| Deployment | `deploy` job (main only, `production` environment): deploys the exact tested image to a live Render URL through the deploy hook, then verifies the live `/health` reports the new model version; see [deployment.md](deployment.md) |
+| Deployment | `deploy` job (main only, `production` environment): pushes the exact tested image to a live Hugging Face Space, then verifies the live `/health` reports the new model version; see [deployment.md](deployment.md) |
 
-Repository settings: secret `DEPLOY_HOOK_URL` and variable `DEPLOY_URL` (live deployment), optional secret `DISCORD_WEBHOOK_URL` (deploy notice).
+Repository settings: secret `HF_TOKEN` and variables `HF_SPACE`, `DEPLOY_URL` (live deployment), optional secret `DISCORD_WEBHOOK_URL` (deploy notice).

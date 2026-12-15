@@ -1,4 +1,4 @@
-# Live deployment (Render) and Prefect scheduling
+# Live deployment (Hugging Face Space) and Prefect scheduling
 
 ## How a push reaches the live URL
 
@@ -6,25 +6,27 @@
 flowchart LR
     A[git push to main] --> B[CI: lint, tests,<br/>Prefect training + quality gate]
     B --> C[Docker: build once,<br/>smoke test, push tested image to GHCR]
-    C --> D[Deploy job: POST Render deploy hook<br/>with imgURL = exact sha tag]
-    D --> E[Render pulls and starts the image]
+    C --> D[Deploy job: push Dockerfile<br/>FROM exact sha tag to the Space]
+    D --> E[Hugging Face rebuilds and restarts the Space]
     E --> F[Deploy job polls live /health until<br/>artifact_version equals the built image]
 ```
 
-The deploy job fails if the public URL does not report the model version that was built and tested in the same run.
+The deploy job fails if the public URL does not report the model version that was built and tested in the same run. No credit card is needed: Hugging Face Spaces are free.
 
 ## One-time setup (about 15 minutes)
 
-1. **Push the pipeline once.** Let the workflow finish so the image exists at `ghcr.io/sheheryar0789/mess-pred`. The deploy job will print a warning and skip, which is expected until step 5.
-2. **Make the image public.** GitHub profile, Packages, `mess-pred`, Package settings, Change visibility, Public. (Render's free plan pulls without credentials.)
-3. **Create the Render service.** Render dashboard, New, Blueprint, choose this repository, Apply. It reads `render.yaml` (free web service, `/health` check, port 8000). Wait for the first deploy to go live and note its URL, for example `https://mess-pred.onrender.com`.
-4. **Copy the deploy hook.** Render service, Settings, Deploy Hook.
-5. **Add GitHub settings.** Repository Settings, Secrets and variables, Actions:
-   - Secret `DEPLOY_HOOK_URL` = the hook URL from step 4.
-   - Variable `DEPLOY_URL` = the public URL from step 3 (no trailing path).
-6. **Run the pipeline again** (Actions, latest run, Re-run all jobs, or push a commit). The deploy job now triggers Render and verifies the live version.
+1. **Push the pipeline once** and let it finish, so the image exists at `ghcr.io/<owner>/mess-pred`. The deploy job prints a warning and skips until step 6, which is expected.
+2. **Make the image public.** GitHub profile, Packages, `mess-pred`, Package settings, Change visibility, Public. (Hugging Face pulls it without credentials. If you are a collaborator, the repo owner must do this.)
+3. **Create the Space.** On huggingface.co: New, Space. Name it `mess-pred`, choose the **Docker** SDK and the **Blank** template, set visibility **Public**, and create it. Your Space id is `your-username/mess-pred`.
+4. **Create an access token.** Hugging Face, Settings, Access Tokens, New token, type **Write** (or a fine-grained token with write access to that Space). Copy it once.
+5. **Find the public URL.** Open the Space, click the menu (three dots), **Embed this Space**, and copy the **Direct URL**. It looks like `https://your-username-mess-pred.hf.space`.
+6. **Add GitHub settings.** Repository Settings, Secrets and variables, Actions (the repo owner, or an admin):
+   - Secret `HF_TOKEN` = the token from step 4.
+   - Variable `HF_SPACE` = `your-username/mess-pred`.
+   - Variable `DEPLOY_URL` = the Direct URL from step 5 (no trailing path).
+7. **Run the pipeline again** (Actions, latest run, Re-run all jobs, or push a commit). The deploy job pushes to the Space and verifies the live version.
 
-Free Render services sleep after about 15 minutes without traffic, so the first request afterwards can take a minute. The verification step waits up to 15 minutes.
+Free Spaces sleep after a period without traffic and wake on the next request, so the first request afterwards can take a minute. The verification step waits up to 15 minutes. If a build fails, open the Space's **Logs** tab.
 
 ## Prefect 2 deployment (no worker)
 
