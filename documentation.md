@@ -19,9 +19,23 @@ flows/training_flow.py (Prefect)
                     |
                     v
              FastAPI (main.py)
+                    |
+                    v
+             MessPlan (frontend/)
 ```
 
-The trained artifact is intentionally not committed to Git. A fresh clone must generate data and train before starting the API.
+The Docker build trains on the included dataset. For a Python launch, train locally before starting the API.
+
+## Dashboard
+
+Open [the planner](http://localhost:8000/) after starting FastAPI or running `docker compose up --build -d api`. The browser retrieves the model version, test metrics and dish options from `/metadata`. The dish menu uses the meal assignments in `generate_mess_data.py`. Monday is 1 and Sunday is 7.
+
+1. Select **Recommend quantity**, set the weekday, meal, dish and signup count, then select **Predict quantity**. The server rounds the recommendation up to a 5 kg batch before scoring it.
+2. Switch to **Check a batch**. Keep the same inputs and enter the recommended amount. The shortage risk should match. Try a smaller amount to compare the model response.
+3. The gauge displays the probability returned by the server. The warning follows the classifier flag at a threshold of 0.5. A low score cannot guarantee enough food.
+4. **Reset** restores the example. **Clear history** removes the last ten manual submissions stored in this tab. The initial example and resets do not add history entries.
+
+Use **Model details** for the artifact version and test scores. The dashboard and API share a port. Rebuild the image after editing the frontend. If the service is unavailable, check `docker compose logs api` and [health](http://localhost:8000/health).
 
 ## Dataset
 
@@ -220,6 +234,8 @@ pytest
 Run the test suite with `pytest`. It covers dataset generation and schema validation, model/artifact creation, predictor validation, ML quality checks, and API request/route contracts. The tests create temporary artifacts and do not require the production artifact.
 
 ## Repository map
+
+- `frontend/` — HTML, CSS and browser JavaScript served by FastAPI.
 
 - `generate_mess_data.py` — synthetic data generator.
 - `model.py` — validation, regression experiments, classifier training, metrics, and serialization.

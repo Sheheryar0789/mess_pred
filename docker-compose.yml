@@ -1,6 +1,6 @@
 # Full stack: API + Prefect server + Prefect worker/trainer + Postgres.
 #
-#   docker compose up --build            # API on :8000, Prefect UI on :4200
+#   docker compose up --build            # Dashboard at http://localhost:8000 and Prefect at :4200
 #   docker compose run --rm trainer      # re-train once, right now
 #   (the `scheduler` service also retrains weekly; start a run from the Prefect UI
 #    via Deployments -> mess-model-training-weekly -> Run -> Quick run)
@@ -64,6 +64,20 @@ services:
     build: .
     image: mess-predictor:latest
     command: ["python", "flows/serve.py"]
+    # The scheduler registers a Prefect deployment instead of serving HTTP on 8000.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, urllib.request
+          url = os.environ["PREFECT_API_URL"] + "/deployments/name/mess-model-training/mess-model-training-weekly"
+          urllib.request.urlopen(url, timeout=4).close()
+      interval: 15s
+      timeout: 8s
+      start_period: 60s
+      retries: 4
     environment:
       PREFECT_API_URL: http://prefect-server:4200/api
       TRAINING_CRON: ${TRAINING_CRON:-0 3 * * 1}
@@ -80,6 +94,8 @@ services:
     build: .
     image: mess-predictor:latest
     command: ["python", "flows/training_flow.py"]
+    healthcheck:
+      disable: true
     environment:
       PREFECT_API_URL: http://prefect-server:4200/api
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MessPlan · University meal planner</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/frontend/style.css" />
+    <script defer src="/frontend/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <path d="M4 20h32a16 16 0 0 1-32 0" fill="currentColor" />
+            <path
+              d="M20 18C10 18 7 13 7 6c9 0 13 4 13 12M22 16C22 6 27 3 35 3c0 8-4 13-13 13"
+              fill="#83ae50"
+            /></svg
+          >MessPlan
+        </div>
+        <nav>
+          <button id="info">Model details</button
+          ><a href="/docs" target="_blank" rel="noopener">API docs ↗</a>
+        </nav>
+        <span id="status" role="status">Connecting</span>
+      </div>
+    </header>
+    <main class="wrap">
+      <h1>Meal planner</h1>
+      <p class="intro">
+        Estimate how much to cook or check a planned batch for shortages.
+      </p>
+      <div class="grid">
+        <form id="planner" class="card">
+          <div class="heading">
+            <h2>Meal details</h2>
+            <button type="reset">Reset</button>
+          </div>
+          <div class="modes">
+            <label
+              ><input type="radio" name="mode" value="predict" checked /><span
+                >Recommend quantity</span
+              ></label
+            >
+            <label
+              ><input type="radio" name="mode" value="shortage-risk" /><span
+                >Check a batch</span
+              ></label
+            >
+          </div>
+          <div class="fields">
+            <label
+              >Students signed up<input
+                id="students"
+                type="number"
+                min="1"
+                step="1"
+                value="1050"
+                required
+            /></label>
+            <label
+              >Weekday<select id="weekday">
+                <option>Monday</option>
+                <option>Tuesday</option>
+                <option selected>Wednesday</option>
+                <option>Thursday</option>
+                <option>Friday</option>
+                <option>Saturday</option>
+                <option>Sunday</option>
+              </select></label
+            >
+            <label
+              >Meal<select id="meal">
+                <option value="lunch">Lunch</option>
+                <option value="dinner" selected>Dinner</option>
+              </select></label
+            >
+            <label>Dish<select id="dish" required></select></label>
+          </div>
+          <label id="batch" hidden
+            >Planned quantity (kg)<input
+              id="quantity"
+              type="number"
+              min="5"
+              step="5"
+              value="350"
+              required
+              disabled
+            /><small>Use multiples of 5 kg.</small></label
+          >
+          <button class="primary" id="submit" disabled>
+            <span id="action">Predict quantity</span
+            ><span aria-hidden="true">→</span>
+          </button>
+          <p role="alert" id="error"></p>
+        </form>
+        <section class="card outcome" aria-live="polite">
+          <div class="heading">
+            <h2>Prediction</h2>
+            <span id="summary"></span>
+          </div>
+          <div class="numbers">
+            <div>
+              <div id="kind">Recommended quantity</div>
+              <strong id="weight">…</strong> <b>kg</b>
+            </div>
+            <div class="gauge">
+              <svg viewBox="0 0 200 112" aria-hidden="true">
+                <path d="M12 100 A88 88 0 0 1 188 100" />
+                <path
+                  id="arc"
+                  d="M12 100 A88 88 0 0 1 188 100"
+                  pathLength="100"
+                />
+              </svg>
+              <strong id="probability">…</strong>
+              <div>Shortage risk</div>
+            </div>
+          </div>
+          <div class="verdict">
+            <strong id="flag">Loading model</strong>
+            <p id="explanation"></p>
+          </div>
+        </section>
+      </div>
+      <section class="card history">
+        <div class="heading">
+          <h2>Recent predictions</h2>
+          <button id="clear" disabled>Clear history</button>
+        </div>
+        <p id="empty">Predictions from this tab will appear here.</p>
+        <table hidden>
+          <thead>
+            <tr>
+              <th>Dish</th>
+              <th>Day</th>
+              <th>Students</th>
+              <th>Mode</th>
+              <th>Quantity</th>
+              <th>Shortage risk</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </main>
+    <dialog aria-labelledby="details-title">
+      <div class="heading">
+        <h2 id="details-title">Model details</h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <p>
+        Test scores on synthetic meal records. Quantity error is measured before
+        rounding.
+      </p>
+      <dl id="metrics"></dl>
+    </dialog>
+  </body>
+</html>

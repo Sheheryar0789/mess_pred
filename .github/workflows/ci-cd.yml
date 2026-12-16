@@ -124,6 +124,13 @@ jobs:
             curl -fs http://localhost:8000/health > /dev/null && break || sleep 2
           done
           HEALTH=$(curl -fs http://localhost:8000/health)
+          curl -fs http://localhost:8000/ | grep -q 'id="planner"'
+          curl -fs http://localhost:8000/frontend/style.css > /dev/null
+          curl -fs http://localhost:8000/frontend/app.js > /dev/null
+          curl -fs http://localhost:8000/metadata | jq -e '.options.dish | length > 0'
+          curl -fs http://localhost:8000/shortage-risk -H 'Content-Type: application/json' \
+            -d '{"students_logged_in":1050,"weekday":3,"dish":"Biryani","meal":"dinner","food_quantity":350}' \
+            | jq -e '.shortage_probability | numbers'
           echo "$HEALTH"
           echo "version=$(echo "$HEALTH" | jq -r .artifact_version)" >> "$GITHUB_OUTPUT"
           curl -fs -X POST http://localhost:8000/predict \

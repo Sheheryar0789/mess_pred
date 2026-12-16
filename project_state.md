@@ -2,7 +2,7 @@
 
 ## Current status
 
-The model-training, Prefect workflow, FastAPI service, ML checks, and automated tests are implemented. Dockerization, CI/CD, and the final project report are outside this repository work.
+The FastAPI service includes a responsive meal planner at `/`. The Docker image packages the dashboard with the models. Compose adds scheduling, Prefect and PostgreSQL. GitHub Actions tests the image before publication and supports deployment to a configured Hugging Face Space.
 
 ## Current architecture
 
@@ -11,7 +11,7 @@ generate_mess_data.py
         -> datasets/mess_dataset.csv
         -> flows/training_flow.py
         -> artifacts/mess_models.joblib
-        -> main.py (FastAPI)
+        -> main.py (FastAPI) -> frontend/ (MessPlan)
 ```
 
 The dataset contains exactly six columns:
@@ -61,6 +61,7 @@ Every training run writes an immutable artifact under `artifacts/versions/` and 
 
 The API routes are implemented:
 
+- `GET /` for the planner and `/frontend/` for its static files
 - `GET /health`
 - `GET /metadata`
 - `POST /predict`
@@ -89,10 +90,6 @@ Fresh-clone instructions for Linux and Windows PowerShell are in [documentation.
 
 ## Verification
 
-The current automated suite passes:
+Run `pytest` to check the application and models. Container smoke checks cover the dashboard assets, metadata, health and both prediction operations.
 
-```text
-12 passed
-```
-
-The model artifact is deliberately ignored by Git. Run the generator and training flow after cloning before starting the API.
+The model artifact is ignored by Git. Docker trains it during the build. Start with `docker compose up --build -d api` and open [the planner](http://localhost:8000/).

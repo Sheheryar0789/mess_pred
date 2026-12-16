@@ -15,5 +15,6 @@ estimates shortage risk. This Space runs the Docker image built, tested and publ
 the GitHub Actions pipeline of the `mess_pred` repository (the `Dockerfile` here is
 generated on every deploy and only contains `FROM <tested image>`).
 
+- Meal planner: `/` for recommendations and batch risk checks
 - Interactive API docs: `/docs`
 - Health and model version: `/health`

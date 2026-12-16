@@ -10,8 +10,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from generate_mess_data import DISHES
 from predictor import MessPredictor
 
 
@@ -73,6 +76,13 @@ def create_app(model_path: str | Path | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    frontend = Path(__file__).resolve().parent / "frontend"
+    app.mount("/frontend", StaticFiles(directory=frontend), name="frontend")
+
+    @app.get("/", include_in_schema=False)
+    def dashboard() -> FileResponse:
+        return FileResponse(frontend / "index.html")
+
     def predictor_for(request: Request) -> MessPredictor:
         return request.app.state.predictor
 
@@ -107,7 +117,9 @@ def create_app(model_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/metadata")
     def metadata(request: Request) -> dict[str, object]:
-        return predictor_for(request).metadata()
+        info = predictor_for(request).metadata()
+        info["dish_meals"] = {dish: profile[0] for dish, profile in DISHES.items()}
+        return info
 
     @app.post("/predict")
     def predict(inputs: MealInputs, request: Request) -> dict[str, object]:

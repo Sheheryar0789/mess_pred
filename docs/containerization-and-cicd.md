@@ -9,10 +9,11 @@ flowchart LR
     B --> D
     B --> E[runtime stage<br/>python:3.12-slim, non-root]
     D -->|artifacts/| E
+    UI[frontend/] --> E
     E --> F[uvicorn main:app :8000<br/>HEALTHCHECK /health]
 ```
 
-- **Multi-stage build**: dependencies are installed once in `builder`; only the venv is copied into the slim runtime image (no compilers or pip cache).
+- **Multi-stage build**: the runtime inherits the slim builder environment, sharing its dependency layer. The pip cache stays outside the image. The trainer contributes only the model artifacts.
 - **Layer caching**: `requirements.txt` is copied before the source, so code edits do not reinstall dependencies.
 - **Self-contained image**: the `trainer` stage runs `flows/training_flow.py`, so the image ships with a freshly trained, versioned model (`artifacts/` is git-ignored).
 - **Security**: runs as non-root user `app` (uid 10001).
@@ -20,7 +21,7 @@ flowchart LR
 
 ```bash
 docker build -t mess-predictor .
-docker run -p 8000:8000 mess-predictor        # http://localhost:8000/docs
+docker run -p 8000:8000 mess-predictor        # http://localhost:8000/
 ```
 
 ### Docker Compose (API + Prefect + database)
@@ -54,11 +55,11 @@ flowchart LR
 | Requirement | Where |
 | --- | --- |
 | Code checks | `lint` job (ruff, compileall) |
-| Unit tests and ML tests | `test` job (pytest, 18 tests) |
+| Unit tests and ML tests | `test` job (pytest) |
 | Data validation | `model-quality`: schema checks in the flow + `scripts/ci_quality_gate.py` |
 | Model training trigger | `model-quality` runs the Prefect flow on every push, weekly (cron) and on manual dispatch |
 | Drift / metric gating (DeepChecks equivalent) | Evidently report + drift flags + R2/MAE/F1 thresholds; failure blocks image build and deploy |
-| Container image build | `docker` job: buildx with GitHub Actions cache, smoke test of `/health` and `/predict`, push to `ghcr.io/<owner>/mess-pred` |
+| Container image build | Buildx caches layers. The smoke test loads the planner, CSS, JavaScript, metadata and health, then calls both prediction routes before publication. |
 | Deployment | `deploy` job (main only, `production` environment): pushes the exact tested image to a live Hugging Face Space, then verifies the live `/health` reports the new model version; see [deployment.md](deployment.md) |
 
 Repository settings: secret `HF_TOKEN` and variables `HF_SPACE`, `DEPLOY_URL` (live deployment), optional secret `DISCORD_WEBHOOK_URL` (deploy notice).

@@ -2,6 +2,8 @@
 
 ## How a push reaches the live URL
 
+The Space serves MessPlan at its root URL. The dashboard calls the API on the same origin, so the same image works locally and on the Space. After deployment, open the Space, check **Model details** against `/health` and try both prediction modes.
+
 ```mermaid
 flowchart LR
     A[git push to main] --> B[CI: lint, tests,<br/>Prefect training + quality gate]

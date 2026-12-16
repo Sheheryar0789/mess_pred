@@ -5,14 +5,14 @@
 # ---------------------------------------------------------------------------
 FROM python:3.12-slim AS builder
 
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --timeout 180 --retries 10 -r requirements.txt
 
 # ---------------------------------------------------------------------------
 # Stage 2 - trainer: bake a freshly trained model into the image so the API is
@@ -36,7 +36,8 @@ RUN sed -i 's|^DISCORD_WEBHOOK_URL = .*|DISCORD_WEBHOOK_URL = ""|' flows/trainin
 # ---------------------------------------------------------------------------
 # Stage 3 - runtime: slim image, non-root user, health check.
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim AS runtime
+# Reuse the installed environment without storing a second copy of it.
+FROM builder AS runtime
 
 LABEL org.opencontainers.image.title="mess-predictor" \
       org.opencontainers.image.description="FastAPI service for university mess food quantity and shortage-risk prediction" \
@@ -44,7 +45,6 @@ LABEL org.opencontainers.image.title="mess-predictor" \
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/opt/venv/bin:$PATH" \
     PREFECT_HOME=/tmp/prefect \
     MODEL_PATH=/app/artifacts/mess_models.joblib \
     PORT=8000
@@ -52,13 +52,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN groupadd --system --gid 10001 app \
  && useradd  --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app
 
-COPY --from=builder /opt/venv /opt/venv
-
 WORKDIR /app
 COPY --chown=app:app generate_mess_data.py model.py ml_checks.py predictor.py main.py ./
 COPY --chown=app:app flows ./flows
 COPY --chown=app:app datasets ./datasets
 COPY --from=trainer --chown=app:app /app/artifacts ./artifacts
+COPY --chown=app:app frontend ./frontend
 
 USER app
 EXPOSE 8000
